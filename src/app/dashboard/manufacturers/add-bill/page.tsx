@@ -26,9 +26,11 @@ import {
   MapPin,
   Upload,
   AlertCircle,
-  Image as ImageIcon
+  Image as ImageIcon,
+  ArrowLeft
 } from "lucide-react";
 import { extractBillItemsFromImage, FIELD_DISPLAY_LABELS } from "@/lib/billImageParser";
+import { generateManufacturerBillPDF } from "@/lib/pdfGenerator";
 import {
   subscribeToManufacturers,
   subscribeToManufacturerBills,
@@ -37,6 +39,12 @@ import {
   updateManufacturerBillInDB,
   deleteManufacturerBillFromDB
 } from "@/lib/db";
+
+const WhatsAppIcon = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} xmlns="http://www.w3.org/2000/svg">
+    <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z" />
+  </svg>
+);
 
 // Searchable Select Component for Manufacturer selection
 function SearchableSelect({
@@ -147,11 +155,23 @@ type BillItem = {
   amount: string;
 };
 
+const roundHalfUp = (val: number): number => {
+  if (!Number.isFinite(val)) return 0;
+  return Math.round(Number(val.toFixed(6)));
+};
+
+const formatRoundedWhole = (val: string): string => {
+  if (!val || val.trim() === "") return "";
+  const parsed = parseFloat(val);
+  if (!Number.isFinite(parsed)) return "";
+  return roundHalfUp(parsed).toString();
+};
+
 const createEmptyDraftItem = (): Omit<BillItem, "id"> => ({
   description: "",
   gross: "",
   netWt: "",
-  touch: "100",
+  touch: "",
   w: "",
   fine: "",
   wt1000pcs: "",
@@ -192,6 +212,8 @@ export default function AddManufacturerBillPage() {
   const [billNo, setBillNo] = useState("");
   const [billDate, setBillDate] = useState(new Date().toISOString().split("T")[0]);
   const [draftItem, setDraftItem] = useState<Omit<BillItem, "id">>(createEmptyDraftItem);
+  const [originalFine, setOriginalFine] = useState("");
+  const [originalAmount, setOriginalAmount] = useState("");
   const [items, setItems] = useState<BillItem[]>([]);
   const [labourCharges, setLabourCharges] = useState("");
   const [discount, setDiscount] = useState("");
@@ -288,32 +310,96 @@ export default function AddManufacturerBillPage() {
       outSilver -= parseFloat(pay.silverKg || "0");
     });
 
-    setPreviousAmount(Math.round(outAmount).toString());
-    setPreviousSilver(Number(outSilver.toFixed(3)).toString());
+    setPreviousAmount(roundHalfUp(outAmount).toString());
+    setPreviousSilver(roundHalfUp(outSilver).toString());
   }, [selectedManufacturer, manufacturers, bills, paymentsHistory]);
 
   // Selected manufacturer detail
   const currentMfr = manufacturers.find((m) => m.name === selectedManufacturer);
 
-  // Draft input row handler: Fine = Net Wt * (Touch + W) / 100, Amount = (Net Wt / 1000) * Rate
+  // Draft input row handler:
+  // - Gross auto-fills Net Wt
+  // - Fine = roundHalfUp(Net Wt * (Touch + W) / 100) when Touch or W is provided
+  // - Amount = roundHalfUp((Net Wt / 1000) * Rate)
   const handleDraftChange = (field: keyof Omit<BillItem, "id">, val: string) => {
+    if (field === "fine") {
+      setOriginalFine("");
+    }
+    if (field === "amount") {
+      setOriginalAmount("");
+    }
+
+    if (
+      field === "gross" ||
+      field === "netWt" ||
+      field === "touch" ||
+      field === "w" ||
+      field === "rate"
+    ) {
+      const nextNetStr = field === "gross" ? val : field === "netWt" ? val : draftItem.netWt;
+      const nextTouchStr = field === "touch" ? val : draftItem.touch;
+      const nextWStr = field === "w" ? val : draftItem.w;
+      const nextRateStr = field === "rate" ? val : draftItem.rate;
+
+      const net = parseFloat(nextNetStr) || 0;
+      const hasPurityInput = nextTouchStr.trim() !== "" || nextWStr.trim() !== "";
+      const t = nextTouchStr.trim() === "" ? 0 : parseFloat(nextTouchStr) || 0;
+      const wVal = parseFloat(nextWStr) || 0;
+      const r = parseFloat(nextRateStr) || 0;
+
+      if (net > 0 && hasPurityInput) {
+        const rawFine = (net * (t + wVal)) / 100;
+        const roundedFine = roundHalfUp(rawFine);
+        setOriginalFine(
+          Math.abs(rawFine - roundedFine) > 1e-6
+            ? Number(rawFine.toFixed(3)).toString()
+            : ""
+        );
+      } else {
+        setOriginalFine("");
+      }
+
+      if (net > 0 && r > 0) {
+        const rawAmount = (net / 1000) * r;
+        const roundedAmount = roundHalfUp(rawAmount);
+        setOriginalAmount(
+          Math.abs(rawAmount - roundedAmount) > 1e-6
+            ? Number(rawAmount.toFixed(2)).toString()
+            : ""
+        );
+      } else {
+        setOriginalAmount("");
+      }
+    }
+
     setDraftItem((prev) => {
       const updated = { ...prev, [field]: val };
 
-      if (field === "netWt" || field === "touch" || field === "w" || field === "rate") {
+      if (field === "gross") {
+        updated.netWt = val;
+      }
+
+      if (
+        field === "gross" ||
+        field === "netWt" ||
+        field === "touch" ||
+        field === "w" ||
+        field === "rate"
+      ) {
         const net = parseFloat(updated.netWt) || 0;
-        const t = updated.touch === "" ? 0 : parseFloat(updated.touch) || 0;
+        const hasPurityInput = updated.touch.trim() !== "" || updated.w.trim() !== "";
+        const t = updated.touch.trim() === "" ? 0 : parseFloat(updated.touch) || 0;
         const wVal = parseFloat(updated.w) || 0;
         const r = parseFloat(updated.rate) || 0;
 
-        if (net > 0) {
-          updated.fine = ((net * (t + wVal)) / 100).toFixed(3);
-        } else if (updated.netWt === "") {
+        if (net > 0 && hasPurityInput) {
+          updated.fine = roundHalfUp((net * (t + wVal)) / 100).toString();
+        } else if (updated.netWt === "" || !hasPurityInput) {
           updated.fine = "";
         }
 
         if (net > 0 && r > 0) {
-          updated.amount = parseFloat(((net / 1000) * r).toFixed(2)).toString();
+          updated.amount = roundHalfUp((net / 1000) * r).toString();
         } else if (updated.netWt === "" || updated.rate === "") {
           updated.amount = "";
         }
@@ -325,6 +411,8 @@ export default function AddManufacturerBillPage() {
 
   const clearDraftInputs = () => {
     setDraftItem(createEmptyDraftItem());
+    setOriginalFine("");
+    setOriginalAmount("");
   };
 
   const focusNextInput = (e: React.KeyboardEvent, nextId: string) => {
@@ -351,6 +439,8 @@ export default function AddManufacturerBillPage() {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       ...draftItem,
       description: draftItem.description.trim() || "Item",
+      fine: formatRoundedWhole(draftItem.fine),
+      amount: formatRoundedWhole(draftItem.amount),
     };
 
     setItems((prev) => [...prev, newItem]);
@@ -373,6 +463,8 @@ export default function AddManufacturerBillPage() {
       amount: target.amount,
     });
     setItems((prev) => prev.filter((_, i) => i !== idx));
+    setOriginalFine("");
+    setOriginalAmount("");
     document.getElementById("mfrInputDescription")?.focus();
   };
 
@@ -381,20 +473,24 @@ export default function AddManufacturerBillPage() {
   };
 
   // Calculations
-  const calculatedTotalWeight = items
-    .reduce((sum, item) => sum + (parseFloat(item.netWt || item.gross) || 0), 0)
-    .toFixed(3);
+  const calculatedTotalWeight = Number(
+    items
+      .reduce((sum, item) => sum + (parseFloat(item.netWt || item.gross) || 0), 0)
+      .toFixed(3)
+  ).toString();
 
-  const calculatedTotalSilverFine = items
-    .reduce((sum, item) => sum + (parseFloat(item.fine) || 0), 0)
-    .toFixed(3);
+  const calculatedTotalSilverFine = roundHalfUp(
+    items.reduce((sum, item) => sum + (parseFloat(item.fine) || 0), 0)
+  ).toString();
 
   const calculatedGrossAmount = items
     .reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
 
   const labourVal = parseFloat(labourCharges) || 0;
   const discountVal = parseFloat(discount) || 0;
-  const calculatedNetAmount = parseFloat(Math.max(0, calculatedGrossAmount + labourVal - discountVal).toFixed(2)).toString();
+  const calculatedNetAmount = roundHalfUp(
+    Math.max(0, calculatedGrossAmount + labourVal - discountVal)
+  ).toString();
 
   // Reset Form
   const resetForm = () => {
@@ -403,6 +499,8 @@ export default function AddManufacturerBillPage() {
     setBillNo("");
     setBillDate(new Date().toISOString().split("T")[0]);
     setDraftItem(createEmptyDraftItem());
+    setOriginalFine("");
+    setOriginalAmount("");
     setItems([]);
     setLabourCharges("");
     setDiscount("");
@@ -450,10 +548,10 @@ export default function AddManufacturerBillPage() {
         netWt: item.netWt,
         touch: item.touch,
         w: item.w,
-        fine: item.fine,
+        fine: formatRoundedWhole(item.fine),
         wt1000pcs: item.wt1000pcs,
         rate: item.rate,
-        amount: item.amount,
+        amount: formatRoundedWhole(item.amount),
       }));
 
       setItems((prevItems) => [...prevItems, ...mappedItems]);
@@ -516,16 +614,18 @@ export default function AddManufacturerBillPage() {
 
     setSaving(true);
 
-    const saveTotalWeight = itemsToSave
-      .reduce((sum, item) => sum + (parseFloat(item.netWt || item.gross) || 0), 0)
-      .toFixed(3);
-    const saveTotalFine = itemsToSave
-      .reduce((sum, item) => sum + (parseFloat(item.fine) || 0), 0)
-      .toFixed(3);
+    const saveTotalWeight = Number(
+      itemsToSave
+        .reduce((sum, item) => sum + (parseFloat(item.netWt || item.gross) || 0), 0)
+        .toFixed(3)
+    ).toString();
+    const saveTotalFine = roundHalfUp(
+      itemsToSave.reduce((sum, item) => sum + (parseFloat(item.fine) || 0), 0)
+    ).toString();
     const saveGrossAmount = itemsToSave
       .reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
-    const saveNetAmount = parseFloat(
-      Math.max(0, saveGrossAmount + labourVal - discountVal).toFixed(2)
+    const saveNetAmount = roundHalfUp(
+      Math.max(0, saveGrossAmount + labourVal - discountVal)
     ).toString();
 
     const billData: Omit<ManufacturerBillRecord, "id"> = {
@@ -539,14 +639,14 @@ export default function AddManufacturerBillPage() {
         netWt: i.netWt || "",
         touch: i.touch || "",
         w: i.w || "",
-        fine: i.fine || "",
+        fine: formatRoundedWhole(i.fine),
         wt1000pcs: i.wt1000pcs || "",
         rate: i.rate || "",
-        amount: i.amount || ""
+        amount: formatRoundedWhole(i.amount)
       })),
       totalWeight: saveTotalWeight,
       totalSilverFine: saveTotalFine,
-      grossAmount: parseFloat(saveGrossAmount.toFixed(2)).toString(),
+      grossAmount: roundHalfUp(saveGrossAmount).toString(),
       labourCharges: labourCharges || "0",
       discount: discount || "0",
       netAmount: saveNetAmount,
@@ -579,6 +679,8 @@ export default function AddManufacturerBillPage() {
     setBillNo(bill.billNo);
     setBillDate(bill.date);
     setDraftItem(createEmptyDraftItem());
+    setOriginalFine("");
+    setOriginalAmount("");
     setItems(bill.items && bill.items.length > 0 ? bill.items : []);
     setLabourCharges((bill.labourCharges === "0.00" || bill.labourCharges === "0") ? "" : bill.labourCharges);
     setDiscount((bill.discount === "0.00" || bill.discount === "0") ? "" : bill.discount);
@@ -598,6 +700,73 @@ export default function AddManufacturerBillPage() {
         alert("Failed to delete bill.");
       }
     }
+  };
+
+  // Share Bill PDF via WhatsApp (same flow as Billing page)
+  const handleWhatsApp = async (bill: ManufacturerBillRecord) => {
+    const mfr = manufacturers.find((m) => m.name === bill.manufacturerName);
+    const mobile = mfr?.mobile || "";
+    const address = mfr?.address || "";
+    const phone = mobile.replace(/\D/g, "");
+    const formattedPhone = phone.length === 10 ? `91${phone}` : phone;
+
+    const totalAmountNum = roundHalfUp(parseFloat(bill.netAmount || bill.grossAmount || "0"));
+    const totalFineNum = roundHalfUp(parseFloat(bill.totalSilverFine || "0"));
+
+    // Calculate manufacturer total outstanding balances across profile, bills, and payments
+    let outAmount = parseFloat(mfr?.payAmount || "0");
+    let outSilver = parseFloat(mfr?.payFine || "0");
+
+    bills
+      .filter((b) => b.manufacturerName === bill.manufacturerName)
+      .forEach((b) => {
+        outAmount += parseFloat(b.netAmount || b.grossAmount || "0");
+        outSilver += parseFloat(b.totalSilverFine || "0");
+      });
+
+    paymentsHistory
+      .filter((h) => h.manufacturerName === bill.manufacturerName)
+      .forEach((pay) => {
+        outAmount -= parseFloat(pay.amount || "0") + parseFloat(pay.notPayableAmount || "0");
+        outSilver -= parseFloat(pay.silverKg || "0");
+      });
+
+    const outAmountStr = roundHalfUp(outAmount).toString();
+    const outSilverStr = roundHalfUp(outSilver).toString();
+
+    const pdfPayload = {
+      ...bill,
+      mobile,
+      address,
+      previousAmount: roundHalfUp(outAmount - totalAmountNum).toString(),
+      previousSilver: roundHalfUp(outSilver - totalFineNum).toString(),
+    };
+
+    const text = `Hello ${bill.manufacturerName},\n\nPlease find your bill (No. ${bill.billNo || "-"}) attached.\n\n🔵 Amount: ₹${totalAmountNum}\n🔵 Fine: ${totalFineNum} g\n\n🔴 Total Outstanding Amount: ₹${outAmountStr}\n🔴 Total Outstanding Fine: ${outSilverStr} g\n\nThank you!\nvia N D Suhagiya`;
+
+    const pdfBlob = await generateManufacturerBillPDF(pdfPayload, "blob");
+    const safeMfrName = (bill.manufacturerName || "Unknown").replace(/[^a-zA-Z0-9]/g, "_");
+    const safeBillNumber = (bill.billNo || "New").replace(/[^a-zA-Z0-9]/g, "_");
+    const file = new File([pdfBlob as Blob], `${safeMfrName}_${safeBillNumber}.pdf`, {
+      type: "application/pdf",
+    });
+
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          title: `Bill ${bill.billNo || ""}`,
+          text,
+          files: [file],
+        });
+        return;
+      } catch (error) {
+        console.error("Error sharing:", error);
+      }
+    }
+
+    await generateManufacturerBillPDF(pdfPayload, "download");
+    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, "_blank");
   };
 
   // Filtered Bills for History
@@ -680,7 +849,7 @@ export default function AddManufacturerBillPage() {
           >
             {showHistory ? (
               <>
-                <Plus className="w-4 h-4" />
+                <ArrowLeft className="w-4 h-4" />
                 Back to Create
               </>
             ) : (
@@ -929,7 +1098,7 @@ export default function AddManufacturerBillPage() {
             </div>
 
             {/* Single Input Row */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-[2.2fr_1fr_1fr_0.9fr_0.8fr_1.1fr_1.1fr_1fr_1.1fr_auto] gap-2 items-end bg-stone-50 p-4 lg:p-2 rounded-xl border border-stone-200 mt-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-[2.2fr_1fr_1fr_0.9fr_0.8fr_1.1fr_1.1fr_1fr_1.1fr_auto] gap-2 items-end bg-stone-50 p-4 lg:p-2 rounded-xl border border-stone-200 mt-3">
               <div className="col-span-2 sm:col-span-4 md:col-span-5 lg:col-span-1">
                 <label className="lg:hidden block text-xs font-semibold text-stone-500 mb-1">{tH.Description}</label>
                 <input
@@ -974,7 +1143,7 @@ export default function AddManufacturerBillPage() {
                   id="mfrInputTouch"
                   type="number"
                   step="any"
-                  placeholder="100"
+                  placeholder="0"
                   value={draftItem.touch}
                   onChange={(e) => handleDraftChange("touch", e.target.value)}
                   onKeyDown={(e) => focusNextInput(e, "mfrInputW")}
@@ -994,15 +1163,32 @@ export default function AddManufacturerBillPage() {
                   className="w-full px-2.5 py-2 bg-white border border-stone-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
                 />
               </div>
-              <div>
+              <div className="relative">
                 <label className="lg:hidden block text-xs font-semibold text-stone-500 mb-1">{tH.Fine}</label>
+                {originalFine && (
+                  <div className="absolute -top-6 right-0 text-[10px] font-bold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 shadow-sm whitespace-nowrap z-10">
+                    Round off (Orig: {originalFine})
+                  </div>
+                )}
                 <input
                   id="mfrInputFine"
                   type="number"
                   step="any"
-                  placeholder="0.000"
+                  placeholder="0"
                   value={draftItem.fine}
                   onChange={(e) => handleDraftChange("fine", e.target.value)}
+                  onBlur={(e) => {
+                    const rawVal = e.target.value;
+                    if (rawVal === "") return;
+                    const parsed = parseFloat(rawVal);
+                    const rounded = formatRoundedWhole(rawVal);
+                    if (Number.isFinite(parsed) && Math.abs(parsed - parseFloat(rounded)) > 1e-6) {
+                      setOriginalFine(Number(parsed.toFixed(3)).toString());
+                    } else {
+                      setOriginalFine("");
+                    }
+                    setDraftItem((prev) => ({ ...prev, fine: rounded }));
+                  }}
                   onKeyDown={(e) => focusNextInput(e, "mfrInputWt1000")}
                   className="w-full px-2.5 py-2 bg-white border border-stone-200 rounded-lg text-sm font-mono font-semibold focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
                 />
@@ -1033,15 +1219,32 @@ export default function AddManufacturerBillPage() {
                   className="w-full px-2.5 py-2 bg-white border border-stone-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
                 />
               </div>
-              <div>
+              <div className="relative">
                 <label className="lg:hidden block text-xs font-semibold text-stone-500 mb-1">{tH.Amount}</label>
+                {originalAmount && (
+                  <div className="absolute -top-6 right-0 text-[10px] font-bold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 shadow-sm whitespace-nowrap z-10">
+                    Round off (Orig: {originalAmount})
+                  </div>
+                )}
                 <input
                   id="mfrInputAmount"
                   type="number"
                   step="any"
-                  placeholder="0.00"
+                  placeholder="0"
                   value={draftItem.amount}
                   onChange={(e) => handleDraftChange("amount", e.target.value)}
+                  onBlur={(e) => {
+                    const rawVal = e.target.value;
+                    if (rawVal === "") return;
+                    const parsed = parseFloat(rawVal);
+                    const rounded = formatRoundedWhole(rawVal);
+                    if (Number.isFinite(parsed) && Math.abs(parsed - parseFloat(rounded)) > 1e-6) {
+                      setOriginalAmount(Number(parsed.toFixed(2)).toString());
+                    } else {
+                      setOriginalAmount("");
+                    }
+                    setDraftItem((prev) => ({ ...prev, amount: rounded }));
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -1101,7 +1304,7 @@ export default function AddManufacturerBillPage() {
 
                     <div className="px-0 lg:px-1.5">
                       <span className="lg:hidden text-[10px] text-stone-400 font-bold uppercase block">{tH.Fine}</span>
-                      <div className="text-sm font-mono font-semibold text-amber-700 min-h-[20px]">{item.fine}</div>
+                      <div className="text-sm font-mono font-semibold text-amber-700 min-h-[20px]">{formatRoundedWhole(item.fine)}</div>
                     </div>
 
                     <div className="px-0 lg:px-1.5">
@@ -1116,7 +1319,7 @@ export default function AddManufacturerBillPage() {
 
                     <div className="px-0 lg:px-1.5">
                       <span className="lg:hidden text-[10px] text-stone-400 font-bold uppercase block">{tH.Amount}</span>
-                      <div className="text-sm font-mono font-bold text-stone-900 min-h-[20px]">{item.amount}</div>
+                      <div className="text-sm font-mono font-bold text-stone-900 min-h-[20px]">{formatRoundedWhole(item.amount)}</div>
                     </div>
 
                     <div className="col-span-2 sm:col-span-4 md:col-span-5 lg:col-span-1 flex items-center justify-end gap-1 mt-2 lg:mt-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-stone-100 w-full lg:w-20 shrink-0">
@@ -1154,7 +1357,7 @@ export default function AddManufacturerBillPage() {
             <div className="flex items-center gap-3">
               <span className="text-sm font-semibold text-stone-600">Total Amount:</span>
               <span className="text-lg font-bold font-mono text-amber-600">
-                ₹{parseFloat(calculatedNetAmount || "0").toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                ₹{roundHalfUp(parseFloat(calculatedNetAmount || "0")).toLocaleString("en-IN")}
               </span>
             </div>
           </div>
@@ -1172,7 +1375,7 @@ export default function AddManufacturerBillPage() {
                   value={previousAmount}
                   readOnly
                   disabled
-                  placeholder="0.00"
+                  placeholder="0"
                   className="block w-full sm:w-48 px-4 py-3 sm:text-sm border border-stone-200 rounded-xl bg-stone-100 text-stone-500 cursor-not-allowed transition-all font-bold"
                 />
               </div>
@@ -1185,7 +1388,7 @@ export default function AddManufacturerBillPage() {
                   value={previousSilver}
                   readOnly
                   disabled
-                  placeholder="0.000"
+                  placeholder="0"
                   className="block w-full sm:w-48 px-4 py-3 sm:text-sm border border-stone-200 rounded-xl bg-stone-100 text-stone-500 cursor-not-allowed transition-all font-bold"
                 />
               </div>
@@ -1222,19 +1425,23 @@ export default function AddManufacturerBillPage() {
             <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm">
               <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-1">Total Bill Amount</p>
               <p className="text-2xl font-black text-stone-900">
-                ₹{filteredBills.reduce((acc, b) => acc + parseFloat(b.netAmount || b.grossAmount || "0"), 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                ₹{roundHalfUp(filteredBills.reduce((acc, b) => acc + parseFloat(b.netAmount || b.grossAmount || "0"), 0)).toLocaleString('en-IN')}
               </p>
             </div>
             <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm">
               <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-1">Total Fine</p>
               <p className="text-2xl font-black text-stone-900">
-                {filteredBills.reduce((acc, b) => acc + parseFloat(b.totalSilverFine || "0"), 0).toFixed(3)} g
+                {roundHalfUp(filteredBills.reduce((acc, b) => acc + parseFloat(b.totalSilverFine || "0"), 0))} g
               </p>
             </div>
             <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-sm">
               <p className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-1">Total Gross Wt</p>
               <p className="text-2xl font-black text-stone-900">
-                {filteredBills.reduce((acc, b) => acc + parseFloat(b.totalWeight || "0"), 0).toFixed(3)} g
+                {Number(
+                  filteredBills
+                    .reduce((acc, b) => acc + parseFloat(b.totalWeight || "0"), 0)
+                    .toFixed(3)
+                )} g
               </p>
             </div>
           </div>
@@ -1291,9 +1498,9 @@ export default function AddManufacturerBillPage() {
                     <td className="p-3 font-mono font-bold text-amber-700">{b.billNo}</td>
                     <td className="p-3 text-stone-600">{b.date}</td>
                     <td className="p-3 font-semibold text-stone-900">{b.manufacturerName}</td>
-                    <td className="p-3 text-right font-mono text-stone-800">{b.totalSilverFine} g</td>
+                    <td className="p-3 text-right font-mono text-stone-800">{roundHalfUp(parseFloat(b.totalSilverFine || "0"))} g</td>
                     <td className="p-3 text-right font-mono font-bold text-stone-900">
-                      ₹{parseFloat(b.netAmount || "0").toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                      ₹{roundHalfUp(parseFloat(b.netAmount || "0")).toLocaleString("en-IN")}
                     </td>
                     <td className="p-3 text-center">
                       <span
@@ -1310,6 +1517,13 @@ export default function AddManufacturerBillPage() {
                     </td>
                     <td className="p-3 text-center">
                       <div className="flex items-center justify-center gap-1">
+                        <button
+                          onClick={() => handleWhatsApp(b)}
+                          className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg transition-colors"
+                          title="Send via WhatsApp"
+                        >
+                          <WhatsAppIcon className="w-5 h-5" />
+                        </button>
                         <button
                           onClick={() => setViewingBill(b)}
                           className="p-1.5 text-stone-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
@@ -1377,7 +1591,7 @@ export default function AddManufacturerBillPage() {
               </div>
               <div>
                 <span className="text-xs text-stone-500">Total Silver Fine:</span>
-                <div className="font-bold font-mono text-stone-900">{viewingBill.totalSilverFine} g</div>
+                <div className="font-bold font-mono text-stone-900">{formatRoundedWhole(viewingBill.totalSilverFine || "0")} g</div>
               </div>
             </div>
 
@@ -1405,10 +1619,10 @@ export default function AddManufacturerBillPage() {
                       <td className="p-2.5 text-right font-mono">{it.netWt}</td>
                       <td className="p-2.5 text-right font-mono">{it.touch}</td>
                       <td className="p-2.5 text-right font-mono">{it.w}</td>
-                      <td className="p-2.5 text-right font-mono font-semibold text-amber-800">{it.fine || (it as any).silverFine}</td>
+                      <td className="p-2.5 text-right font-mono font-semibold text-amber-800">{formatRoundedWhole(it.fine || (it as any).silverFine || "")}</td>
                       <td className="p-2.5 text-right font-mono">{it.wt1000pcs}</td>
                       <td className="p-2.5 text-right font-mono">{it.rate}</td>
-                      <td className="p-2.5 text-right font-mono">₹{it.amount}</td>
+                      <td className="p-2.5 text-right font-mono">{it.amount ? `₹${formatRoundedWhole(it.amount)}` : ""}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1418,7 +1632,7 @@ export default function AddManufacturerBillPage() {
             <div className="space-y-1.5 text-sm pt-2 border-t border-stone-200">
               <div className="flex justify-between text-base font-extrabold text-stone-900 pt-2">
                 <span>Total Amount:</span>
-                <span className="font-mono text-amber-600">₹{viewingBill.netAmount || viewingBill.grossAmount}</span>
+                <span className="font-mono text-amber-600">₹{formatRoundedWhole(viewingBill.netAmount || viewingBill.grossAmount || "0")}</span>
               </div>
             </div>
 
@@ -1430,6 +1644,13 @@ export default function AddManufacturerBillPage() {
             )}
 
             <div className="flex justify-end gap-3 pt-4 border-t border-stone-200">
+              <button
+                type="button"
+                onClick={() => handleWhatsApp(viewingBill)}
+                className="inline-flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-green-700 transition-colors"
+              >
+                <WhatsAppIcon className="w-4 h-4" /> WhatsApp
+              </button>
               <button
                 onClick={() => window.print()}
                 className="inline-flex items-center gap-2 bg-stone-800 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-stone-900 transition-colors"

@@ -31,6 +31,7 @@ import {
   Receipt
 } from "lucide-react";
 import { LanguageProvider, useLanguage } from "@/lib/LanguageContext";
+import { translations } from "@/lib/translations";
 
 
 
@@ -47,6 +48,25 @@ function DashboardLayoutContent({
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [expandedMenu, setExpandedMenu] = useState<string | null>(null);
+  const [sidebarGujarati, setSidebarGujarati] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("sidebar_gujarati_enabled") === "true";
+    }
+    return false;
+  });
+
+  const toggleSidebarGujarati = () => {
+    setSidebarGujarati((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        localStorage.setItem("sidebar_gujarati_enabled", String(next));
+      }
+      return next;
+    });
+  };
+
+  const sidebarLabel = (key: keyof typeof translations.en) =>
+    sidebarGujarati ? translations.gu[key] : translations.en[key];
 
   useEffect(() => {
     const handleResize = () => {
@@ -229,53 +249,53 @@ function DashboardLayoutContent({
   }
 
   const baseNavigation = [
-    { name: t('Dashboard'), href: "/dashboard", icon: LayoutDashboard, moduleId: "dashboard" },
+    { name: sidebarLabel('Dashboard'), href: "/dashboard", icon: LayoutDashboard, moduleId: "dashboard" },
     {
-      name: t('Billing'),
+      name: sidebarLabel('Billing'),
       icon: CreditCard,
       href: "/dashboard/billing/create",
       moduleId: "billing"
     },
     {
-      name: t('Stock') || 'Stock',
+      name: sidebarLabel('Stock'),
       icon: Package,
       href: "/dashboard/stock",
       moduleId: "stock"
     },
     {
-      name: 'Party',
+      name: sidebarLabel('Party'),
       icon: Users,
       moduleId: "parties",
       subItems: [
-        { name: 'Party List', href: "/dashboard/parties", icon: Users },
-        { name: 'Collect Amount', href: "/dashboard/parties/collect", icon: CreditCard }
+        { name: sidebarLabel('PartyList'), href: "/dashboard/parties", icon: Users },
+        { name: sidebarLabel('CollectAmount'), href: "/dashboard/parties/collect", icon: CreditCard }
       ]
     },
     {
-      name: 'Employees',
+      name: sidebarLabel('Employees'),
       icon: Briefcase,
       href: "/dashboard/employees",
       moduleId: "employees"
     },
     {
-      name: t('FinanceAccount') || 'Finance & Account',
+      name: sidebarLabel('FinanceAccount'),
       icon: Wallet,
       href: "/dashboard/finance",
       moduleId: "finance"
     },
     {
-      name: t('Manufacturer') || 'Manufacturer',
+      name: sidebarLabel('Manufacturer'),
       icon: Factory,
       moduleId: "manufacturers",
       subItems: [
-        { name: 'Manufacturer List', href: "/dashboard/manufacturers", icon: Factory },
-        { name: 'Pay Amount', href: "/dashboard/manufacturers/pay", icon: CreditCard },
-        { name: 'Add Bill', href: "/dashboard/manufacturers/add-bill", icon: Receipt }
+        { name: sidebarLabel('ManufacturerList'), href: "/dashboard/manufacturers", icon: Factory },
+        { name: sidebarLabel('PayAmount'), href: "/dashboard/manufacturers/pay", icon: CreditCard },
+        { name: sidebarLabel('AddBill'), href: "/dashboard/manufacturers/add-bill", icon: Receipt }
       ]
     },
-    { name: t('Session') || 'Session', href: "/dashboard/session", icon: Clock, moduleId: "session" },
-    { name: t('Trash'), href: "/dashboard/trash", icon: Trash2, moduleId: "trash" },
-    { name: t('Settings'), href: "/dashboard/settings", icon: Settings, moduleId: "settings" },
+    { name: sidebarLabel('Session'), href: "/dashboard/session", icon: Clock, moduleId: "session" },
+    { name: sidebarLabel('Trash'), href: "/dashboard/trash", icon: Trash2, moduleId: "trash" },
+    { name: sidebarLabel('Settings'), href: "/dashboard/settings", icon: Settings, moduleId: "settings" },
   ];
 
   const navigation = baseNavigation.filter(item => {
@@ -292,16 +312,16 @@ function DashboardLayoutContent({
 
   // Add Super Admin Panel for admins
   if (user?.uid === 'admin') {
-    navigation.push({ name: 'Control Panel', href: "/superadmin", icon: ShieldAlert as any, moduleId: 'control_panel' });
+    navigation.push({ name: sidebarLabel('ControlPanel'), href: "/superadmin", icon: ShieldAlert as any, moduleId: 'control_panel' });
   }
 
-  const toggleMenu = (name: string) => {
+  const toggleMenu = (moduleId: string) => {
     setExpandedMenu(prev => {
-      const isCurrentlyActive = navigation.find(n => n.name === name)?.subItems?.some(sub => pathname === sub.href);
-      if (prev === name || (prev === null && isCurrentlyActive)) {
+      const isCurrentlyActive = navigation.find(n => n.moduleId === moduleId)?.subItems?.some(sub => pathname === sub.href);
+      if (prev === moduleId || (prev === null && isCurrentlyActive)) {
         return "CLOSED";
       }
-      return name;
+      return moduleId;
     });
   };
 
@@ -371,14 +391,14 @@ function DashboardLayoutContent({
               const isParentActive = item.href ? pathname === item.href : false;
               const isAnySubActive = item.subItems?.some(sub => pathname === sub.href) || false;
               const isActive = isParentActive || isAnySubActive;
-              const isExpanded = expandedMenu === item.name || (expandedMenu === null && isAnySubActive);
+              const isExpanded = expandedMenu === item.moduleId || (expandedMenu === null && isAnySubActive);
               const targetHref = item.href || (item.subItems && item.subItems[0]?.href) || "/dashboard";
 
               if (!sidebarOpen) {
                 // Mini Icon Mode when sidebar is collapsed
                 return (
                   <Link
-                    key={item.name}
+                    key={item.moduleId}
                     href={targetHref}
                     onClick={handleNavClick}
                     title={item.name}
@@ -394,10 +414,10 @@ function DashboardLayoutContent({
               }
 
               return (
-                <div key={item.name} className="space-y-1">
+                <div key={item.moduleId} className="space-y-1">
                   {item.subItems ? (
                     <button
-                      onClick={() => toggleMenu(item.name)}
+                      onClick={() => toggleMenu(item.moduleId)}
                       className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${isActive
                         ? "bg-amber-50 text-amber-700"
                         : "text-stone-600 hover:bg-stone-50 hover:text-stone-900"
@@ -440,7 +460,7 @@ function DashboardLayoutContent({
                         const isSubActive = pathname === sub.href;
                         return (
                           <Link
-                            key={sub.name}
+                            key={sub.href}
                             href={sub.href}
                             onClick={handleNavClick}
                             className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${isSubActive
@@ -473,12 +493,12 @@ function DashboardLayoutContent({
               className="flex w-full items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 transition-colors"
             >
               <LogOut className="h-5 w-5 text-red-500" />
-              {t('SignOut')}
+              {sidebarLabel('SignOut')}
             </button>
           ) : (
             <button
               onClick={handleSignOut}
-              title={t('SignOut') || "Sign Out"}
+              title={sidebarLabel('SignOut')}
               className="flex items-center justify-center h-10 w-10 rounded-xl text-red-600 hover:bg-red-50 transition-colors"
             >
               <LogOut className="h-5 w-5 text-red-500" />
@@ -526,7 +546,43 @@ function DashboardLayoutContent({
 
               </div>
 
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-3 sm:gap-4">
+                {/* Sidebar Language Toggle (EN / ગુજરાતી) */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sidebarGujarati}
+                  onClick={toggleSidebarGujarati}
+                  title={
+                    sidebarGujarati
+                      ? "Switch sidebar modules to English"
+                      : "Switch sidebar modules to Gujarati"
+                  }
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-bold transition-all cursor-pointer ${
+                    sidebarGujarati
+                      ? "bg-amber-50 border-amber-300 text-amber-800 shadow-sm"
+                      : "bg-stone-100 border-stone-200 text-stone-700 hover:bg-stone-200/70"
+                  }`}
+                >
+                  <span className="hidden sm:inline">
+                    {sidebarGujarati ? "ગુજરાતી" : "English"}
+                  </span>
+                  <span className="sm:hidden">
+                    {sidebarGujarati ? "ગુ" : "EN"}
+                  </span>
+                  <span
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                      sidebarGujarati ? "bg-amber-500" : "bg-stone-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                        sidebarGujarati ? "translate-x-3.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                </button>
+
                 <div className="hidden sm:flex items-center gap-4 mr-2 border-r border-stone-200 pr-4">
                   <span className="text-sm font-medium text-stone-600">
                     {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}

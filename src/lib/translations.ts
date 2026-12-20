@@ -11,6 +11,14 @@ export const translations = {
     Modules: "MODULES",
     FinanceAccount: "Finance & Account",
     Manufacturer: "Manufacturer",
+    Party: "Party",
+    PartyList: "Party List",
+    CollectAmount: "Collect Amount",
+    Employees: "Employees",
+    ManufacturerList: "Manufacturer List",
+    PayAmount: "Pay Amount",
+    AddBill: "Add Bill",
+    ControlPanel: "Control Panel",
 
     // Dashboard Page
     AdminPanelOverview: "Admin Panel Overview",
@@ -50,6 +58,14 @@ export const translations = {
     Modules: "मॉड्यूल",
     FinanceAccount: "वित्त और खाता",
     Manufacturer: "निर्माता",
+    Party: "पार्टी",
+    PartyList: "पार्टी सूची",
+    CollectAmount: "राशि जमा करें",
+    Employees: "कर्मचारी",
+    ManufacturerList: "निर्माता सूची",
+    PayAmount: "राशि भुगतान",
+    AddBill: "बिल जोड़ें",
+    ControlPanel: "कंट्रोल पैनल",
 
     // Dashboard Page
     AdminPanelOverview: "एडमिन पैनल अवलोकन",
@@ -89,6 +105,14 @@ export const translations = {
     Modules: "મોડ્યુલો",
     FinanceAccount: "નાણા અને ખાતું",
     Manufacturer: "ઉત્પાદક",
+    Party: "પાર્ટી",
+    PartyList: "પાર્ટી યાદી",
+    CollectAmount: "રકમ વસૂલ કરો",
+    Employees: "કર્મચારીઓ",
+    ManufacturerList: "ઉત્પાદક યાદી",
+    PayAmount: "રકમ ચૂકવો",
+    AddBill: "બિલ ઉમેરો",
+    ControlPanel: "કંટ્રોલ પેનલ",
 
     // Dashboard Page
     AdminPanelOverview: "એડમિન પેનલ વિહંગાવલોકન",
