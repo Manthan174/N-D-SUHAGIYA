@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Plus, ArrowUpRight, ArrowDownRight, Wallet, Search, Filter, X, FileText, Trash2 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 import { addFinanceToDB, subscribeToFinances, uploadFinanceDocument, moveToTrashDB, deleteFinanceFromDB, subscribeToCollections, subscribeToManufacturerPayments } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData, type SuccessPopupDetail } from "@/components/SuccessPopupModal";
 
 export default function FinancePage() {
   const { t } = useLanguage();
@@ -12,6 +13,7 @@ export default function FinancePage() {
   const [finances, setFinances] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
   
   // Form State
   const [type, setType] = useState<"income" | "expense">("income");
@@ -107,6 +109,16 @@ export default function FinancePage() {
       try {
         await moveToTrashDB('finance', record);
         await deleteFinanceFromDB(record.id);
+        setSuccessPopup({
+          title: "Record Deleted Successfully!",
+          subtitle: "Finance record has been moved to trash.",
+          details: [
+            { label: "Title", value: record.name || "-" },
+            { label: "Type", value: record.type === "income" ? "Income" : "Expense" },
+            { label: "Date", value: record.date || "-" },
+            { label: "Amount", value: `₹${Number(record.amount || 0).toLocaleString("en-IN")}`, highlight: true },
+          ],
+        });
       } catch (error) {
         console.error("Failed to delete finance record", error);
       }
@@ -124,13 +136,20 @@ export default function FinancePage() {
         documentUrl = await uploadFinanceDocument(documentFile);
       }
 
+      const savedAmount = parseFloat(amount) || 0;
+      const savedFine = parseFloat(fineAmount) || 0;
+      const savedName = name;
+      const savedInvoice = invoiceNo;
+      const savedDate = date;
+      const savedType = type;
+
       await addFinanceToDB({
-        type,
-        date,
-        name,
-        invoiceNo,
-        amount: parseFloat(amount) || 0,
-        fineAmount: parseFloat(fineAmount) || 0,
+        type: savedType,
+        date: savedDate,
+        name: savedName,
+        invoiceNo: savedInvoice,
+        amount: savedAmount,
+        fineAmount: savedFine,
         remark,
         documentUrl
       });
@@ -143,6 +162,24 @@ export default function FinancePage() {
       setRemark("");
       setDocumentFile(null);
       setDate(new Date().toISOString().split('T')[0]);
+
+      const details: SuccessPopupDetail[] = [
+        { label: "Title", value: savedName },
+        { label: "Type", value: savedType === "income" ? "Income" : "Expense" },
+        { label: "Date", value: savedDate },
+        { label: "Amount", value: `₹${savedAmount.toLocaleString("en-IN")}`, highlight: true },
+      ];
+      if (savedFine > 0) {
+        details.push({ label: "Fine Weight", value: `${savedFine} g`, highlight: true });
+      }
+      if (savedInvoice.trim()) {
+        details.push({ label: "Invoice No", value: savedInvoice.trim() });
+      }
+      setSuccessPopup({
+        title: savedType === "income" ? "Income Added Successfully!" : "Expense Added Successfully!",
+        subtitle: "Finance entry has been recorded.",
+        details,
+      });
     } catch (error) {
       console.error("Failed to add finance record", error);
     } finally {
@@ -544,6 +581,8 @@ export default function FinancePage() {
           </div>
         </div>
       )}
+
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

@@ -24,6 +24,7 @@ import {
   deleteEmployeeFromDB,
   uploadEmployeePhoto,
 } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData, type SuccessPopupDetail } from "@/components/SuccessPopupModal";
 
 const CATEGORIES = [
   "Manager",
@@ -194,6 +195,7 @@ export default function EmployeesPage() {
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string>("");
   const [saving, setSaving] = useState(false);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -247,6 +249,7 @@ export default function EmployeesPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
+    const wasEditing = Boolean(editingId);
     setSaving(true);
     try {
       let photoUrl = form.photoUrl;
@@ -266,6 +269,24 @@ export default function EmployeesPage() {
         await addEmployeeToDB(employeeData);
       }
       closeModal();
+
+      const details: SuccessPopupDetail[] = [
+        { label: "Employee Name", value: employeeData.name },
+        { label: "Category", value: employeeData.category },
+      ];
+      if (employeeData.mobile) {
+        details.push({ label: "Mobile", value: employeeData.mobile });
+      }
+      if (employeeData.address) {
+        details.push({ label: "Address", value: employeeData.address });
+      }
+      setSuccessPopup({
+        title: wasEditing ? "Employee Updated Successfully!" : "Employee Added Successfully!",
+        subtitle: wasEditing
+          ? "Employee details have been updated."
+          : "New employee has been added to your team.",
+        details,
+      });
     } catch (err) {
       console.error("Error saving employee:", err);
       alert("Failed to save employee. Please try again.");
@@ -277,6 +298,18 @@ export default function EmployeesPage() {
   const handleDelete = async (emp: any) => {
     if (!confirm(`Are you sure you want to delete "${emp.name}"?`)) return;
     await deleteEmployeeFromDB(emp.id);
+    const details: SuccessPopupDetail[] = [
+      { label: "Employee Name", value: emp.name || "-" },
+      { label: "Category", value: emp.category || "-" },
+    ];
+    if (emp.mobile) {
+      details.push({ label: "Mobile", value: emp.mobile });
+    }
+    setSuccessPopup({
+      title: "Employee Deleted Successfully!",
+      subtitle: "Employee record has been removed.",
+      details,
+    });
   };
 
   const filtered = employees.filter(
@@ -668,6 +701,8 @@ export default function EmployeesPage() {
           </div>
         </div>
       )}
+
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

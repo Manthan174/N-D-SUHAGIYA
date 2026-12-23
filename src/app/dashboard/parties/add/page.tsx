@@ -6,6 +6,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { addPartyToDB } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData } from "@/components/SuccessPopupModal";
 
 export default function AddPartyPage() {
   const { t } = useLanguage();
@@ -14,25 +15,42 @@ export default function AddPartyPage() {
   const [formName, setFormName] = useState("");
   const [formMobile, setFormMobile] = useState("");
   const [formAddress, setFormAddress] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName.trim()) return;
-    
-    // Redirect back to parties list immediately for better UX
-    router.push("/dashboard/parties");
+    if (!formName.trim() || saving) return;
 
+    const trimmedName = formName.trim();
+    const trimmedMobile = formMobile.trim();
+    const trimmedAddress = formAddress.trim();
+
+    setSaving(true);
     try {
       await addPartyToDB({
-        name: formName.trim(),
-        mobile: formMobile,
-        address: formAddress,
+        name: trimmedName,
+        mobile: trimmedMobile,
+        address: trimmedAddress,
         category: "Customer",
         previousAmount: "0.00",
         previousFine: "0.000"
       });
-    } catch (e) {
-      console.error(e);
+
+      const details = [{ label: "Party Name", value: trimmedName }];
+      if (trimmedMobile) details.push({ label: "Mobile", value: trimmedMobile });
+      if (trimmedAddress) details.push({ label: "Address", value: trimmedAddress });
+
+      setSuccessPopup({
+        title: "Party Added Successfully!",
+        subtitle: "New party profile has been created.",
+        details,
+      });
+    } catch (err) {
+      console.error(err);
+      alert("Failed to save party. Please try again.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -100,14 +118,23 @@ export default function AddPartyPage() {
             </Link>
             <button 
               type="submit"
-              className="flex-1 flex justify-center items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-amber-500 hover:bg-amber-600 rounded-xl transition-colors shadow-sm"
+              disabled={saving}
+              className="flex-1 flex justify-center items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-amber-500 hover:bg-amber-600 rounded-xl transition-colors shadow-sm disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
-              Save Party
+              {saving ? "Saving..." : "Save Party"}
             </button>
           </div>
         </form>
       </div>
+
+      <SuccessPopupModal
+        data={successPopup}
+        onClose={() => {
+          setSuccessPopup(null);
+          router.push("/dashboard/parties");
+        }}
+      />
     </div>
   );
 }

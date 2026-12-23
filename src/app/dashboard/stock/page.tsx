@@ -4,6 +4,7 @@ import { useLanguage } from "@/lib/LanguageContext";
 import { Plus, Package, Search, X, Edit2, Trash2, ChevronDown, Gem, Layers, Weight, Info, Save, Loader2 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { subscribeToStock, addStockToDB, updateStockInDB, deleteStockFromDB, moveToTrashDB } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData } from "@/components/SuccessPopupModal";
 
 const CATEGORIES = ["Gold", "Silver", "Diamond", "Other"];
 
@@ -18,6 +19,7 @@ export default function StockPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   // Form Fields
   const [formName, setFormName] = useState("");
@@ -90,6 +92,7 @@ export default function StockPage() {
   const handleSaveStock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
+    const wasEditing = Boolean(editingItemId);
     setSubmitting(true);
 
     const stockData = {
@@ -110,6 +113,19 @@ export default function StockPage() {
         await addStockToDB(stockData);
       }
       handleCloseModal();
+      setSuccessPopup({
+        title: wasEditing ? "Stock Item Updated!" : "Stock Item Added!",
+        subtitle: wasEditing
+          ? "Stock item details have been updated."
+          : "New stock item has been added to inventory.",
+        details: [
+          { label: "Item Name", value: stockData.name },
+          { label: "Category", value: stockData.category },
+          { label: "Gross Weight", value: `${stockData.grossWeight} g` },
+          { label: "Fine Weight", value: `${stockData.fineWeight} g`, highlight: true },
+          { label: "Pieces", value: stockData.pieces },
+        ],
+      });
     } catch (error) {
       console.error("Failed to save stock item", error);
       alert("Error saving stock item");
@@ -123,6 +139,16 @@ export default function StockPage() {
     try {
       await moveToTrashDB("stock", item);
       await deleteStockFromDB(item.id);
+      setSuccessPopup({
+        title: "Stock Item Deleted!",
+        subtitle: "Stock item has been moved to trash.",
+        details: [
+          { label: "Item Name", value: item.name || "-" },
+          { label: "Category", value: item.category || "-" },
+          { label: "Gross Weight", value: `${item.grossWeight || "0"} g` },
+          { label: "Fine Weight", value: `${item.fineWeight || "0"} g`, highlight: true },
+        ],
+      });
     } catch (error) {
       console.error("Failed to delete stock item", error);
       alert("Error deleting stock item");
@@ -506,6 +532,8 @@ export default function StockPage() {
           </div>
         </div>
       )}
+
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

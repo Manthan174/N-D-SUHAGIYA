@@ -4,6 +4,7 @@ import { useLanguage } from "@/lib/LanguageContext";
 import { Plus, Users, Search, X, Edit2, Trash2, ChevronDown } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { subscribeToParties, subscribeToBills, subscribeToCollections, addPartyToDB, updatePartyInDB, deletePartyFromDB, moveToTrashDB } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData } from "@/components/SuccessPopupModal";
 
 const COUNTRY_CODES = [
   { code: "+91", country: "India" },
@@ -138,6 +139,7 @@ export default function PartiesPage() {
   const [formCategory, setFormCategory] = useState("Customer");
   const [formPreviousAmount, setFormPreviousAmount] = useState("");
   const [formPreviousFine, setFormPreviousFine] = useState("");
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   const handleCloseModal = () => {
     setIsModalOpen(false);
@@ -175,6 +177,8 @@ export default function PartiesPage() {
     e.preventDefault();
     if (!formName.trim()) return;
 
+    const wasEditing = Boolean(editingPartyId);
+    const partyId = editingPartyId;
     const partyData = {
       name: formName.trim(),
       mobile: formMobile ? `${formRegionCode} ${formMobile}` : "",
@@ -187,13 +191,36 @@ export default function PartiesPage() {
     handleCloseModal();
 
     try {
-      if (editingPartyId) {
-        await updatePartyInDB(editingPartyId as any, partyData);
+      if (partyId) {
+        await updatePartyInDB(partyId as any, partyData);
       } else {
         await addPartyToDB(partyData);
       }
+
+      const details = [
+        { label: "Party Name", value: partyData.name },
+        { label: "Category", value: partyData.category },
+      ];
+      if (partyData.mobile) {
+        details.push({ label: "Mobile", value: partyData.mobile });
+      }
+      if (parseFloat(partyData.previousAmount) > 0) {
+        details.push({ label: "Previous Amount", value: `₹${partyData.previousAmount}` });
+      }
+      if (parseFloat(partyData.previousFine) > 0) {
+        details.push({ label: "Previous Fine", value: `${partyData.previousFine} g` });
+      }
+
+      setSuccessPopup({
+        title: wasEditing ? "Party Updated Successfully!" : "Party Added Successfully!",
+        subtitle: wasEditing
+          ? "Party details have been updated."
+          : "New party has been added to your party list.",
+        details,
+      });
     } catch (error) {
       console.error("Failed to save party to DB", error);
+      alert("Failed to save party. Please try again.");
     }
   };
 
@@ -312,6 +339,18 @@ export default function PartiesPage() {
                             if (confirm("Are you sure you want to delete this party?")) {
                               await moveToTrashDB('party', party);
                               await deletePartyFromDB(party.id);
+                              const details: { label: string; value: string }[] = [
+                                { label: "Party Name", value: party.name || "-" },
+                                { label: "Category", value: party.category || "Customer" },
+                              ];
+                              if (party.mobile) {
+                                details.push({ label: "Mobile", value: party.mobile });
+                              }
+                              setSuccessPopup({
+                                title: "Party Deleted Successfully!",
+                                subtitle: "The party has been moved to trash.",
+                                details,
+                              });
                             }
                           }}
                           className="flex items-center gap-2 px-3 py-1.5 sm:p-2 text-red-500 sm:text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors bg-white sm:bg-transparent border border-stone-200 sm:border-none shadow-sm sm:shadow-none font-medium text-xs sm:text-sm"
@@ -447,6 +486,7 @@ export default function PartiesPage() {
           </div>
         </div>
       )}
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

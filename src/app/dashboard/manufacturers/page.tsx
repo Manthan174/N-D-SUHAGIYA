@@ -22,6 +22,7 @@ import {
   updateManufacturerInDB,
   deleteManufacturerFromDB,
 } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData, type SuccessPopupDetail } from "@/components/SuccessPopupModal";
 
 const defaultForm = {
   name: "",
@@ -40,6 +41,7 @@ export default function ManufacturersPage() {
   const [form, setForm] = useState({ ...defaultForm });
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   useEffect(() => {
     const unsub = subscribeToManufacturers((data) => {
@@ -57,16 +59,42 @@ export default function ManufacturersPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const wasEditing = Boolean(editingId);
+    const savedForm = { ...form };
     setSaving(true);
     try {
       if (editingId) {
-        await updateManufacturerInDB(editingId, form);
+        await updateManufacturerInDB(editingId, savedForm);
       } else {
-        await addManufacturerToDB(form);
+        await addManufacturerToDB(savedForm);
       }
       setIsModalOpen(false);
       setForm({ ...defaultForm });
       setEditingId(null);
+
+      const details: SuccessPopupDetail[] = [
+        { label: "Manufacturer", value: savedForm.name.trim() },
+      ];
+      if (savedForm.companyName.trim()) {
+        details.push({ label: "Company", value: savedForm.companyName.trim() });
+      }
+      if (savedForm.mobile.trim()) {
+        details.push({ label: "Mobile", value: savedForm.mobile.trim() });
+      }
+      if ((parseFloat(savedForm.payAmount) || 0) > 0) {
+        details.push({ label: "Opening Pay Amount", value: `₹${savedForm.payAmount}`, highlight: true });
+      }
+      if ((parseFloat(savedForm.payFine) || 0) > 0) {
+        details.push({ label: "Opening Pay Fine", value: `${savedForm.payFine} g`, highlight: true });
+      }
+
+      setSuccessPopup({
+        title: wasEditing ? "Manufacturer Updated Successfully!" : "Manufacturer Added Successfully!",
+        subtitle: wasEditing
+          ? "Manufacturer profile has been updated."
+          : "New manufacturer has been added to your list.",
+        details,
+      });
     } catch (error) {
       console.error("Error saving manufacturer:", error);
       alert("Failed to save. Please try again.");
@@ -90,8 +118,23 @@ export default function ManufacturersPage() {
 
   const handleDelete = async (id: string) => {
     if (confirm("Are you sure you want to delete this manufacturer?")) {
+      const targetMfr = manufacturers.find((m) => m.id === id);
       try {
         await deleteManufacturerFromDB(id);
+        const details: SuccessPopupDetail[] = [
+          { label: "Manufacturer", value: targetMfr?.name || "-" },
+        ];
+        if (targetMfr?.companyName) {
+          details.push({ label: "Company", value: targetMfr.companyName });
+        }
+        if (targetMfr?.mobile) {
+          details.push({ label: "Mobile", value: targetMfr.mobile });
+        }
+        setSuccessPopup({
+          title: "Manufacturer Deleted Successfully!",
+          subtitle: "Manufacturer has been removed from your list.",
+          details,
+        });
       } catch (error) {
         console.error("Error deleting manufacturer:", error);
         alert("Failed to delete. Please try again.");
@@ -412,6 +455,7 @@ export default function ManufacturersPage() {
           </div>
         </div>
       )}
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

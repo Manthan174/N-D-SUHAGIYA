@@ -6,6 +6,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { subscribeToCollections, deleteCollectionFromDB, moveToTrashDB, subscribeToParties, subscribeToBills } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData, type SuccessPopupDetail } from "@/components/SuccessPopupModal";
 
 type CollectionRecord = {
   id: string;
@@ -29,6 +30,7 @@ export default function CollectionHistoryPage() {
   const [historySearch, setHistorySearch] = useState("");
   const [historyFromDate, setHistoryFromDate] = useState("");
   const [historyToDate, setHistoryToDate] = useState("");
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   useEffect(() => {
     const unsubColls = subscribeToCollections((loadedHistory) => {
@@ -108,6 +110,22 @@ export default function CollectionHistoryPage() {
       if (deletedRecord) {
         await moveToTrashDB('collection', deletedRecord);
         await deleteCollectionFromDB(id);
+        const details: SuccessPopupDetail[] = [
+          { label: "Party Name", value: deletedRecord.partyName || "-" },
+          { label: "Date", value: deletedRecord.date || "-" },
+        ];
+        if ((parseFloat(deletedRecord.amount || "0") || 0) > 0) {
+          details.push({ label: "Amount", value: `₹${deletedRecord.amount}`, highlight: true });
+        }
+        if ((parseFloat(deletedRecord.silverKg || "0") || 0) > 0) {
+          details.push({ label: "Fine", value: `${deletedRecord.silverKg} g`, highlight: true });
+        }
+        details.push({ label: "Mode", value: deletedRecord.mode || "-" });
+        setSuccessPopup({
+          title: "Collection Deleted Successfully!",
+          subtitle: "The collection record has been moved to trash.",
+          details,
+        });
       }
     }
   };
@@ -292,6 +310,8 @@ export default function CollectionHistoryPage() {
           </table>
         </div>
       </div>
+
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

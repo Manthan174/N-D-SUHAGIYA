@@ -465,3 +465,88 @@ body {
 input:focus {
   box-shadow: 0 0 0 3px rgba(201, 168, 76, .15);
 }
+
+/* ============================================
+   SUCCESS POPUP ANIMATED CHECKMARK
+   ============================================ */
+@keyframes success-pop-card {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes success-halo {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.28);
+    opacity: 0.15;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+@keyframes success-circle-draw {
+  0% {
+    stroke-dashoffset: 152;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes success-check-draw {
+  0% {
+    stroke-dashoffset: 40;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes success-badge-pop {
+  0% {
+    transform: scale(0.8);
+  }
+  60% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.success-pop-card {
+  animation: success-pop-card 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.success-halo {
+  animation: success-halo 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.success-circle-badge {
+  animation: success-badge-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.success-circle-stroke {
+  stroke-dasharray: 152;
+  stroke-dashoffset: 152;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  animation: success-circle-draw 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.success-check-stroke {
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: success-check-draw 0.35s 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

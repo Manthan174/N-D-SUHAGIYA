@@ -5,6 +5,7 @@ import { Plus, Settings2, X, Users, Receipt, ChevronDown, Search, Edit2, Trash2,
 import { useState, useEffect, useRef } from "react";
 import { generateBillPDF, generateBulkBillPDF } from "@/lib/pdfGenerator";
 import { subscribeToParties, subscribeToSettings, addBillToDB, moveToTrashDB, updateSettings, deleteBillFromDB, updateBillInDB, getPaginatedBills, getBillsForParty, getCollectionsForParty, subscribeToCollections } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData } from "@/components/SuccessPopupModal";
 import { useRouter } from "next/navigation";
 
 type PartyProfile = {
@@ -180,6 +181,7 @@ export default function CreateBillPage() {
   const [showHistory, setShowHistory] = useState(false);
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   // History Filters & Bulk Download
   const [historySearch, setHistorySearch] = useState("");
@@ -450,11 +452,29 @@ export default function CreateBillPage() {
       }
     }
 
+    const wasEditing = Boolean(editBillId);
+    const savedTotalAmt = currentTotalAmount;
+    const savedTotalFine = currentTotalFine;
+    const savedItemsCount = items.length;
+
     // Only reset Items list, preserve Party Details
     setItems([]);
     setEditBillId(null);
-    alert(editBillId ? "Bill updated successfully!" : "Bill saved successfully!");
     setShowHistory(true);
+    setSuccessPopup({
+      title: wasEditing ? "Bill Updated Successfully!" : "Bill Submitted Successfully!",
+      subtitle: wasEditing
+        ? "Customer bill changes have been saved to billing history."
+        : "Customer bill has been saved to billing history.",
+      details: [
+        { label: "Bill No", value: `#${billData.billNumber}` },
+        { label: "Party Name", value: billData.partyName },
+        { label: "Date", value: billData.date },
+        { label: "Items", value: `${savedItemsCount}` },
+        { label: "Total Amount", value: `₹${Number(savedTotalAmt).toLocaleString("en-IN")}`, highlight: true },
+        { label: "Total Fine", value: `${savedTotalFine} g`, highlight: true },
+      ],
+    });
   };
 
   // Format current date as YYYY-MM-DD for the date input default
@@ -594,6 +614,15 @@ export default function CreateBillPage() {
       if (deletedBill) {
         await moveToTrashDB('bill', deletedBill);
         await deleteBillFromDB(id);
+        setSuccessPopup({
+          title: "Bill Deleted Successfully!",
+          subtitle: "The bill has been moved to trash and removed from history.",
+          details: [
+            { label: "Bill No", value: `#${deletedBill.billNumber || "-"}` },
+            { label: "Party Name", value: deletedBill.partyName || "-" },
+            { label: "Date", value: deletedBill.date || "-" },
+          ],
+        });
       }
     }
   };
@@ -1619,6 +1648,7 @@ export default function CreateBillPage() {
         </div>
       )}
 
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

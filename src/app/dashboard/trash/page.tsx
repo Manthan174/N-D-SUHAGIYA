@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Trash2, RefreshCcw, AlertTriangle, Trash } from "lucide-react";
 import { subscribeToTrash, deleteFromTrashDB, hideFromUserTrashDB, addBillToDB, addPartyToDB, addCollectionToDB } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData } from "@/components/SuccessPopupModal";
 
 type TrashRecord = {
   id: string;
@@ -13,6 +14,7 @@ type TrashRecord = {
 
 export default function TrashPage() {
   const [trashItems, setTrashItems] = useState<TrashRecord[]>([]);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   useEffect(() => {
     const unsubTrash = subscribeToTrash((data) => {
@@ -32,6 +34,14 @@ export default function TrashPage() {
       else if (item.type === 'collection') await addCollectionToDB(item.data);
 
       await deleteFromTrashDB(item.id);
+      setSuccessPopup({
+        title: "Item Restored Successfully!",
+        subtitle: "The item has been restored back to active records.",
+        details: [
+          { label: "Type", value: item.type.toUpperCase() },
+          { label: "Details", value: getDetailsText(item) },
+        ],
+      });
     } catch (e) {
       console.error("Error restoring item", e);
       alert("Failed to restore item.");
@@ -41,15 +51,32 @@ export default function TrashPage() {
   const handleDeleteForever = async (id: string) => {
     if (!confirm("Are you sure you want to permanently delete this item? This action cannot be undone.")) return;
 
+    const targetItem = trashItems.find((i) => i.id === id);
     await hideFromUserTrashDB(id);
+    setSuccessPopup({
+      title: "Deleted Permanently!",
+      subtitle: "The item has been removed from trash.",
+      details: targetItem
+        ? [
+            { label: "Type", value: targetItem.type.toUpperCase() },
+            { label: "Details", value: getDetailsText(targetItem) },
+          ]
+        : [],
+    });
   };
 
   const handleEmptyTrash = async () => {
     if (!confirm("Are you sure you want to empty the trash? ALL items will be permanently deleted!")) return;
 
+    const count = trashItems.length;
     for (const item of trashItems) {
       await hideFromUserTrashDB(item.id);
     }
+    setSuccessPopup({
+      title: "Trash Emptied Successfully!",
+      subtitle: "All trash items have been permanently removed.",
+      details: [{ label: "Removed Items", value: `${count}` }],
+    });
   };
 
   const getDetailsText = (item: TrashRecord) => {
@@ -155,6 +182,8 @@ export default function TrashPage() {
           </table>
         </div>
       </div>
+
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

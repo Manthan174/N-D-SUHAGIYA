@@ -365,11 +365,66 @@ export const deleteManufacturerPaymentFromDB = async (id: string) => {
   return await deleteDoc(paymentRef);
 };
 
+const getSortableTimestamp = (value?: string): number => {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+/** Sort records so newly added entries appear first, followed by previous entries. */
+export const compareRecordsNewestFirst = (
+  a: { createdAt?: string; date?: string; billNo?: string; id?: string },
+  b: { createdAt?: string; date?: string; billNo?: string; id?: string }
+): number => {
+  const createdDiff = getSortableTimestamp(b.createdAt) - getSortableTimestamp(a.createdAt);
+  if (createdDiff !== 0) return createdDiff;
+
+  const dateDiff = getSortableTimestamp(b.date) - getSortableTimestamp(a.date);
+  if (dateDiff !== 0) return dateDiff;
+
+  const billNumA = parseFloat(a.billNo || "");
+  const billNumB = parseFloat(b.billNo || "");
+  if (Number.isFinite(billNumA) && Number.isFinite(billNumB) && billNumB !== billNumA) {
+    return billNumB - billNumA;
+  }
+
+  return (b.id || "").localeCompare(a.id || "");
+};
+
+const matchesPaymentHistoryFilters = (
+  record: Record<string, unknown>,
+  searchQuery: string,
+  fromDate: string,
+  toDate: string
+): boolean => {
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  if (normalizedSearch) {
+    const name = String(record.manufacturerName || "").toLowerCase();
+    if (!name.includes(normalizedSearch)) return false;
+  }
+
+  if (fromDate || toDate) {
+    const recordDate = new Date(String(record.date || ""));
+    if (!isNaN(recordDate.getTime())) {
+      if (fromDate && recordDate < new Date(fromDate)) return false;
+      if (toDate) {
+        const to = new Date(toDate);
+        to.setDate(to.getDate() + 1);
+        if (recordDate >= to) return false;
+      }
+    }
+  }
+
+  return true;
+};
+
 export const subscribeToManufacturerPayments = (callback: (data: any[]) => void) => {
   const userId = getTargetUserId();
   const q = query(collection(firestore, 'manufacturer_payments'), where('userId', '==', userId));
   return onSnapshot(q, (snapshot) => {
-    const payments = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+    const payments = snapshot.docs
+      .map(doc => ({ ...doc.data(), id: doc.id }))
+      .sort(compareRecordsNewestFirst);
     callback(payments);
   });
 };
@@ -382,31 +437,64 @@ export const getPaginatedManufacturerPayments = async (
   toDate: string = ""
 ) => {
   const userId = getTargetUserId();
-  let q = query(
+  const hasFilters = Boolean(searchQuery.trim() || fromDate || toDate);
+
+  if (!hasFilters) {
+    try {
+      let q = query(
+        collection(firestore, 'manufacturer_payments'),
+        where('userId', '==', userId),
+        orderBy('createdAt', 'desc')
+      );
+
+      if (lastVisibleDoc) {
+        q = query(q, startAfter(lastVisibleDoc));
+      }
+
+      q = query(q, limit(pageSize));
+      const snapshot = await getDocs(q);
+
+      if (!snapshot.empty || lastVisibleDoc) {
+        const docs = snapshot.docs
+          .map(doc => ({ ...doc.data(), id: doc.id }))
+          .sort(compareRecordsNewestFirst);
+        const newLastVisible = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+
+        return {
+          payments: docs,
+          lastDoc: newLastVisible,
+          hasMore: snapshot.docs.length === pageSize
+        };
+      }
+    } catch (error) {
+      // Fall back to client-side sorting when composite index or createdAt field is missing
+      console.warn("Falling back to client-sorted manufacturer payments:", error);
+    }
+  }
+
+  const fallbackQuery = query(
     collection(firestore, 'manufacturer_payments'),
     where('userId', '==', userId)
   );
+  const snapshot = await getDocs(fallbackQuery);
+  const sortedEntries = snapshot.docs
+    .map(docSnap => ({
+      snap: docSnap,
+      data: { ...docSnap.data(), id: docSnap.id }
+    }))
+    .filter(entry => matchesPaymentHistoryFilters(entry.data, searchQuery, fromDate, toDate))
+    .sort((a, b) => compareRecordsNewestFirst(a.data, b.data));
 
-  if (lastVisibleDoc) {
-    q = query(q, startAfter(lastVisibleDoc));
-  }
+  const startIndex = lastVisibleDoc
+    ? Math.max(0, sortedEntries.findIndex(entry => entry.snap.id === lastVisibleDoc.id) + 1)
+    : 0;
+  const pageEntries = sortedEntries.slice(startIndex, startIndex + pageSize);
+  const newLastVisible = pageEntries.length > 0 ? pageEntries[pageEntries.length - 1].snap : null;
 
-  // We fetch more than pageSize to see if there's a next page, or we can just limit(pageSize) and let the client handle.
-  // Actually, to filter by search and dates on client side, pagination directly in Firestore with filters is tricky without composite indexes.
-  // We'll fetch exactly pageSize. If search/dates are used, we might need to filter client side which breaks limit().
-  // Given standard Firestore limitations, we apply limit first, then client filter if needed, OR we fetch all matching simple criteria and paginate in client?
-  // The user requested: "according to page only display page data load form firebase and other pagination page data not load form firebase"
-  // So we will do pure server pagination. We can't easily do substring search server-side in Firestore.
-  q = query(q, limit(pageSize));
-
-  const snapshot = await getDocs(q);
-  const docs = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-  const newLastVisible = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
-
-  return { 
-    payments: docs, 
-    lastDoc: newLastVisible, 
-    hasMore: snapshot.docs.length === pageSize 
+  return {
+    payments: pageEntries.map(entry => entry.data),
+    lastDoc: newLastVisible,
+    hasMore: startIndex + pageSize < sortedEntries.length
   };
 };
 
@@ -450,7 +538,9 @@ export const subscribeToManufacturerBills = (callback: (data: any[]) => void) =>
   const userId = getTargetUserId();
   const q = query(collection(firestore, 'manufacturer_bills'), where('userId', '==', userId));
   return onSnapshot(q, (snapshot) => {
-    const bills = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+    const bills = snapshot.docs
+      .map(doc => ({ ...doc.data(), id: doc.id }))
+      .sort(compareRecordsNewestFirst);
     callback(bills);
   });
 };

@@ -18,7 +18,7 @@ import {
   CheckCircle2,
   Eye,
   X,
-  Printer,
+  Download,
   History,
   Receipt,
   Building2,
@@ -31,13 +31,15 @@ import {
 } from "lucide-react";
 import { extractBillItemsFromImage, FIELD_DISPLAY_LABELS } from "@/lib/billImageParser";
 import { generateManufacturerBillPDF } from "@/lib/pdfGenerator";
+import SuccessPopupModal, { type SuccessPopupData } from "@/components/SuccessPopupModal";
 import {
   subscribeToManufacturers,
   subscribeToManufacturerBills,
   subscribeToManufacturerPayments,
   addManufacturerBillToDB,
   updateManufacturerBillInDB,
-  deleteManufacturerBillFromDB
+  deleteManufacturerBillFromDB,
+  compareRecordsNewestFirst
 } from "@/lib/db";
 
 const WhatsAppIcon = ({ className }: { className?: string }) => (
@@ -230,7 +232,9 @@ export default function AddManufacturerBillPage() {
   // Search & Filter state for History
   const [searchQuery, setSearchQuery] = useState("");
   const [viewingBill, setViewingBill] = useState<ManufacturerBillRecord | null>(null);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   // Image Upload & Bill Item Extraction states
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -251,6 +255,14 @@ export default function AddManufacturerBillPage() {
       }
     };
   }, [uploadedImagePreview]);
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreviewUrl && pdfPreviewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(pdfPreviewUrl);
+      }
+    };
+  }, [pdfPreviewUrl]);
 
   // Subscribe to Manufacturers & Bills
   useEffect(() => {
@@ -654,16 +666,30 @@ export default function AddManufacturerBillPage() {
       remarks: remarks.trim()
     };
 
+    const wasEditing = Boolean(editingId);
     try {
       if (editingId) {
         await updateManufacturerBillInDB(editingId, billData);
-        alert("Manufacturer Bill updated successfully!");
       } else {
         await addManufacturerBillToDB(billData);
-        alert("Manufacturer Bill created successfully!");
       }
       resetForm();
       setShowHistory(true);
+      setSuccessPopup({
+        title: wasEditing ? "Bill Updated Successfully!" : "Bill Submitted Successfully!",
+        subtitle: wasEditing
+          ? "Manufacturer bill has been updated in history."
+          : "Manufacturer bill has been added to history.",
+        details: [
+          { label: "Bill No", value: `#${billData.billNo}` },
+          { label: "Manufacturer", value: billData.manufacturerName },
+          { label: "Date", value: billData.date },
+          { label: "Items", value: `${billData.items.length}` },
+          { label: "Total Fine", value: `${billData.totalSilverFine} g`, highlight: true },
+          { label: "Net Amount", value: `₹${Number(billData.netAmount).toLocaleString("en-IN")}`, highlight: true },
+          { label: "Payment Status", value: billData.paymentStatus },
+        ],
+      });
     } catch (err) {
       console.error("Error saving bill:", err);
       alert("Failed to save bill. Please try again.");
@@ -693,8 +719,19 @@ export default function AddManufacturerBillPage() {
   // Delete Bill
   const handleDeleteBill = async (id: string) => {
     if (confirm("Are you sure you want to delete this manufacturer bill?")) {
+      const targetBill = bills.find((b) => b.id === id);
       try {
         await deleteManufacturerBillFromDB(id);
+        setSuccessPopup({
+          title: "Bill Deleted Successfully!",
+          subtitle: "Manufacturer bill has been removed from history.",
+          details: [
+            { label: "Bill No", value: `#${targetBill?.billNo || "-"}` },
+            { label: "Manufacturer", value: targetBill?.manufacturerName || "-" },
+            { label: "Date", value: targetBill?.date || "-" },
+            { label: "Net Amount", value: `₹${roundHalfUp(parseFloat(targetBill?.netAmount || "0")).toLocaleString("en-IN")}`, highlight: true },
+          ],
+        });
       } catch (err) {
         console.error("Error deleting bill:", err);
         alert("Failed to delete bill.");
@@ -702,8 +739,7 @@ export default function AddManufacturerBillPage() {
     }
   };
 
-  // Share Bill PDF via WhatsApp (same flow as Billing page)
-  const handleWhatsApp = async (bill: ManufacturerBillRecord) => {
+  const buildManufacturerBillPdfData = (bill: ManufacturerBillRecord) => {
     const mfr = manufacturers.find((m) => m.name === bill.manufacturerName);
     const mobile = mfr?.mobile || "";
     const address = mfr?.address || "";
@@ -731,16 +767,58 @@ export default function AddManufacturerBillPage() {
         outSilver -= parseFloat(pay.silverKg || "0");
       });
 
-    const outAmountStr = roundHalfUp(outAmount).toString();
-    const outSilverStr = roundHalfUp(outSilver).toString();
-
-    const pdfPayload = {
-      ...bill,
-      mobile,
-      address,
-      previousAmount: roundHalfUp(outAmount - totalAmountNum).toString(),
-      previousSilver: roundHalfUp(outSilver - totalFineNum).toString(),
+    return {
+      formattedPhone,
+      totalAmountNum,
+      totalFineNum,
+      outAmountStr: roundHalfUp(outAmount).toString(),
+      outSilverStr: roundHalfUp(outSilver).toString(),
+      pdfPayload: {
+        ...bill,
+        mobile,
+        address,
+        previousAmount: roundHalfUp(outAmount - totalAmountNum).toString(),
+        previousSilver: roundHalfUp(outSilver - totalFineNum).toString(),
+      },
     };
+  };
+
+  const closePdfPreview = () => {
+    if (pdfPreviewUrl && pdfPreviewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(pdfPreviewUrl);
+    }
+    setPdfPreviewUrl(null);
+    setViewingBill(null);
+  };
+
+  // Preview Bill PDF in modal when clicking View icon in history
+  const handleViewBillPdf = async (bill: ManufacturerBillRecord) => {
+    const { pdfPayload } = buildManufacturerBillPdfData(bill);
+    const blobUrl = await generateManufacturerBillPDF(pdfPayload, "bloburl");
+    if (blobUrl) {
+      if (pdfPreviewUrl && pdfPreviewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(pdfPreviewUrl);
+      }
+      setViewingBill(bill);
+      setPdfPreviewUrl(blobUrl.toString());
+    }
+  };
+
+  const handleDownloadBillPdf = async (bill: ManufacturerBillRecord) => {
+    const { pdfPayload } = buildManufacturerBillPdfData(bill);
+    await generateManufacturerBillPDF(pdfPayload, "download");
+  };
+
+  // Share Bill PDF via WhatsApp (same flow as Billing page)
+  const handleWhatsApp = async (bill: ManufacturerBillRecord) => {
+    const {
+      formattedPhone,
+      totalAmountNum,
+      totalFineNum,
+      outAmountStr,
+      outSilverStr,
+      pdfPayload,
+    } = buildManufacturerBillPdfData(bill);
 
     const text = `Hello ${bill.manufacturerName},\n\nPlease find your bill (No. ${bill.billNo || "-"}) attached.\n\n🔵 Amount: ₹${totalAmountNum}\n🔵 Fine: ${totalFineNum} g\n\n🔴 Total Outstanding Amount: ₹${outAmountStr}\n🔴 Total Outstanding Fine: ${outSilverStr} g\n\nThank you!\nvia N D Suhagiya`;
 
@@ -769,13 +847,15 @@ export default function AddManufacturerBillPage() {
     window.open(waUrl, "_blank");
   };
 
-  // Filtered Bills for History
-  const filteredBills = bills.filter(
-    (b) =>
-      b.manufacturerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      b.billNo.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      b.date.includes(searchQuery)
-  );
+  // Filtered Bills for History (newest added first, then previous bills)
+  const filteredBills = bills
+    .filter(
+      (b) =>
+        b.manufacturerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        b.billNo.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        b.date.includes(searchQuery)
+    )
+    .sort(compareRecordsNewestFirst);
 
   const tH = itemLanguage === "gujarati" ? {
     Description: "વિગત",
@@ -1525,9 +1605,9 @@ export default function AddManufacturerBillPage() {
                           <WhatsAppIcon className="w-5 h-5" />
                         </button>
                         <button
-                          onClick={() => setViewingBill(b)}
+                          onClick={() => handleViewBillPdf(b)}
                           className="p-1.5 text-stone-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
-                          title="View Bill Details"
+                          title="View Bill PDF"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
@@ -1557,112 +1637,56 @@ export default function AddManufacturerBillPage() {
         </div>
       )}
 
-      {/* Bill View Detail Modal */}
-      {viewingBill && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-6">
-            <div className="flex justify-between items-center border-b border-stone-200 pb-4">
+      {/* Bill PDF Preview Modal */}
+      {viewingBill && pdfPreviewUrl && (
+        <div
+          className="fixed inset-0 z-[80] bg-stone-900/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={closePdfPreview}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-stone-200 bg-stone-50/70 shrink-0">
               <div>
-                <h3 className="text-xl font-extrabold text-stone-900">
-                  Manufacturer Bill Details
+                <h3 className="text-lg font-extrabold text-stone-900">
+                  Bill PDF Preview
                 </h3>
-                <p className="text-xs text-stone-500">Invoice: {viewingBill.billNo}</p>
+                <p className="text-xs text-stone-500">
+                  Bill No: #{viewingBill.billNo} &bull; {viewingBill.manufacturerName}
+                </p>
               </div>
-              <button
-                onClick={() => setViewingBill(null)}
-                className="p-2 text-stone-400 hover:text-stone-700 rounded-xl hover:bg-stone-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 text-sm bg-stone-50 p-4 rounded-xl">
-              <div>
-                <span className="text-xs text-stone-500">Manufacturer:</span>
-                <div className="font-bold text-stone-900">{viewingBill.manufacturerName}</div>
-              </div>
-              <div>
-                <span className="text-xs text-stone-500">Bill Date:</span>
-                <div className="font-bold text-stone-900">{viewingBill.date}</div>
-              </div>
-              <div>
-                <span className="text-xs text-stone-500">Payment Status:</span>
-                <div className="font-bold text-amber-700">{viewingBill.paymentStatus}</div>
-              </div>
-              <div>
-                <span className="text-xs text-stone-500">Total Silver Fine:</span>
-                <div className="font-bold font-mono text-stone-900">{formatRoundedWhole(viewingBill.totalSilverFine || "0")} g</div>
-              </div>
-            </div>
-
-            {/* Items table */}
-            <div className="border border-stone-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left text-sm whitespace-nowrap">
-                <thead className="bg-stone-100 text-stone-700 font-semibold text-xs">
-                  <tr>
-                    <th className="p-2.5">Item</th>
-                    <th className="p-2.5 text-right">Gross</th>
-                    <th className="p-2.5 text-right">Net Wt</th>
-                    <th className="p-2.5 text-right">Touch</th>
-                    <th className="p-2.5 text-right">W</th>
-                    <th className="p-2.5 text-right">Fine (g)</th>
-                    <th className="p-2.5 text-right">Wt/1000</th>
-                    <th className="p-2.5 text-right">Rate</th>
-                    <th className="p-2.5 text-right">Amount (₹)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {viewingBill.items?.map((it, i) => (
-                    <tr key={i}>
-                      <td className="p-2.5">{it.description}</td>
-                      <td className="p-2.5 text-right font-mono">{it.gross}</td>
-                      <td className="p-2.5 text-right font-mono">{it.netWt}</td>
-                      <td className="p-2.5 text-right font-mono">{it.touch}</td>
-                      <td className="p-2.5 text-right font-mono">{it.w}</td>
-                      <td className="p-2.5 text-right font-mono font-semibold text-amber-800">{formatRoundedWhole(it.fine || (it as any).silverFine || "")}</td>
-                      <td className="p-2.5 text-right font-mono">{it.wt1000pcs}</td>
-                      <td className="p-2.5 text-right font-mono">{it.rate}</td>
-                      <td className="p-2.5 text-right font-mono">{it.amount ? `₹${formatRoundedWhole(it.amount)}` : ""}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="space-y-1.5 text-sm pt-2 border-t border-stone-200">
-              <div className="flex justify-between text-base font-extrabold text-stone-900 pt-2">
-                <span>Total Amount:</span>
-                <span className="font-mono text-amber-600">₹{formatRoundedWhole(viewingBill.netAmount || viewingBill.grossAmount || "0")}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadBillPdf(viewingBill)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors shadow-sm"
+                >
+                  <Download className="w-4 h-4" /> Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleWhatsApp(viewingBill)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors shadow-sm"
+                >
+                  <WhatsAppIcon className="w-4 h-4" /> WhatsApp
+                </button>
+                <button
+                  type="button"
+                  onClick={closePdfPreview}
+                  aria-label="Close PDF Preview"
+                  className="p-2 text-stone-400 hover:text-stone-700 rounded-xl hover:bg-stone-200/70 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
             </div>
-
-            {viewingBill.remarks && (
-              <div className="text-xs bg-stone-50 p-3 rounded-lg text-stone-600">
-                <span className="font-bold">Remarks: </span>
-                {viewingBill.remarks}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-3 pt-4 border-t border-stone-200">
-              <button
-                type="button"
-                onClick={() => handleWhatsApp(viewingBill)}
-                className="inline-flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-green-700 transition-colors"
-              >
-                <WhatsAppIcon className="w-4 h-4" /> WhatsApp
-              </button>
-              <button
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-2 bg-stone-800 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-stone-900 transition-colors"
-              >
-                <Printer className="w-4 h-4" /> Print
-              </button>
-              <button
-                onClick={() => setViewingBill(null)}
-                className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-sm font-medium transition-colors"
-              >
-                Close
-              </button>
+            <div className="flex-1 w-full h-full bg-stone-100">
+              <iframe
+                src={pdfPreviewUrl}
+                className="w-full h-full border-none"
+                title={`Bill ${viewingBill.billNo} PDF Preview`}
+              />
             </div>
           </div>
         </div>
@@ -1698,6 +1722,7 @@ export default function AddManufacturerBillPage() {
           </div>
         </div>
       )}
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

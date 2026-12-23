@@ -5,7 +5,8 @@ import { Users, Edit2, Trash2, ArrowLeft, Search, X, ChevronLeft, ChevronRight, 
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { deleteManufacturerPaymentFromDB, getManufacturerPaymentStats, getPaginatedManufacturerPayments } from "@/lib/db";
+import { deleteManufacturerPaymentFromDB, getManufacturerPaymentStats, getPaginatedManufacturerPayments, compareRecordsNewestFirst } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData, type SuccessPopupDetail } from "@/components/SuccessPopupModal";
 
 type ManufacturerPaymentRecord = {
   id: string;
@@ -48,6 +49,7 @@ export default function ManufacturerPaymentHistoryPage() {
   const [historySearch, setHistorySearch] = useState("");
   const [historyFromDate, setHistoryFromDate] = useState("");
   const [historyToDate, setHistoryToDate] = useState("");
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   const loadStats = async () => {
     try {
@@ -122,35 +124,99 @@ export default function ManufacturerPaymentHistoryPage() {
 
   const handleDelete = async (id: string) => {
     if (confirm("Are you sure you want to delete this payment record?")) {
+      const targetRecord = history.find((r) => r.id === id);
       await deleteManufacturerPaymentFromDB(id);
       loadStats();
       loadPageData(currentPage);
+
+      const details: SuccessPopupDetail[] = [
+        { label: "Manufacturer", value: targetRecord?.manufacturerName || "-" },
+        { label: "Date", value: targetRecord?.date || "-" },
+      ];
+      if ((parseFloat(targetRecord?.amount || "0") || 0) > 0) {
+        details.push({ label: "Paid Amount", value: `₹${targetRecord?.amount}`, highlight: true });
+      }
+      if ((parseFloat(targetRecord?.silverKg || "0") || 0) > 0) {
+        details.push({ label: "Paid Fine", value: `${targetRecord?.silverKg} g`, highlight: true });
+      }
+      if ((parseFloat(targetRecord?.notPayableAmount || "0") || 0) > 0) {
+        details.push({ label: "Not Payable", value: `₹${targetRecord?.notPayableAmount}` });
+      }
+      if (targetRecord?.mode) {
+        details.push({ label: "Mode", value: targetRecord.mode });
+      }
+
+      setSuccessPopup({
+        title: "Payment Deleted Successfully!",
+        subtitle: "Manufacturer payment record has been deleted.",
+        details,
+      });
     }
   };
 
   const handleWhatsApp = (record: ManufacturerPaymentRecord) => {
-    const message = `Payment Details:\nManufacturer: ${record.manufacturerName}\nAmount: ₹${record.amount}\nDate: ${new Date(record.date).toLocaleDateString('en-GB')}\nMode: ${record.mode}\nNot Payable: ₹${record.notPayableAmount || '0'}\nFine: ${record.silverKg || '0'}g\nRemarks: ${record.remarks || 'None'}`;
-    const encodedMessage = encodeURIComponent(message);
+    const amountVal = parseFloat(record.amount || "0") || 0;
+    const fineVal = parseFloat(record.silverKg || "0") || 0;
+    const notPayableVal = parseFloat(record.notPayableAmount || "0") || 0;
+
+    const parsedDate = new Date(record.date);
+    const formattedDate = !isNaN(parsedDate.getTime())
+      ? parsedDate.toLocaleDateString("en-GB")
+      : record.date || "";
+
+    let derivedMode = "";
+    if (amountVal > 0 && fineVal > 0) {
+      derivedMode = "Cash & Gram";
+    } else if (amountVal > 0) {
+      derivedMode = "Cash";
+    } else if (fineVal > 0) {
+      derivedMode = "Gram";
+    } else if (record.mode) {
+      derivedMode = record.mode;
+    }
+
+    const lines = [
+      "Payment Details:",
+      `Manufacturer: ${record.manufacturerName}`,
+      `Date: ${formattedDate}`,
+    ];
+
+    if (amountVal > 0) {
+      lines.push(`Amount: ₹${Number(amountVal.toFixed(2)).toString()}`);
+    }
+    if (fineVal > 0) {
+      lines.push(`Fine: ${Number(fineVal.toFixed(3)).toString()}g`);
+    }
+    if (derivedMode) {
+      lines.push(`Mode: ${derivedMode}`);
+    }
+    if (notPayableVal > 0) {
+      lines.push(`Not Payable: ₹${Number(notPayableVal.toFixed(2)).toString()}`);
+    }
+
+    const encodedMessage = encodeURIComponent(lines.join("\n"));
     window.open(`https://wa.me/?text=${encodedMessage}`, '_blank');
   };
 
-  // Client-side fallback filtering if server doesn't support substring
-  const filteredHistory = history.filter((record) => {
-    const searchMatch = !historySearch || 
-      (record.manufacturerName || "").toLowerCase().includes(historySearch.toLowerCase());
-      
-    let dateMatch = true;
-    const recordDate = new Date(record.date);
-    if (historyFromDate && !isNaN(recordDate.getTime())) {
-      if (recordDate < new Date(historyFromDate)) dateMatch = false;
-    }
-    if (historyToDate && !isNaN(recordDate.getTime())) {
-      const to = new Date(historyToDate);
-      to.setDate(to.getDate() + 1);
-      if (recordDate >= to) dateMatch = false;
-    }
-    return searchMatch && dateMatch;
-  });
+  // Client-side fallback filtering and newest-first ordering
+  const filteredHistory = history
+    .filter((record) => {
+      const searchMatch = !historySearch || 
+        (record.manufacturerName || "").toLowerCase().includes(historySearch.toLowerCase());
+        
+      let dateMatch = true;
+      const recordDate = new Date(record.date);
+      if (historyFromDate && !isNaN(recordDate.getTime())) {
+        if (recordDate < new Date(historyFromDate)) dateMatch = false;
+      }
+      if (historyToDate && !isNaN(recordDate.getTime())) {
+        const to = new Date(historyToDate);
+        to.setDate(to.getDate() + 1);
+        if (recordDate >= to) dateMatch = false;
+      }
+      return searchMatch && dateMatch;
+    })
+    .sort(compareRecordsNewestFirst);
 
   return (
     <div className="max-w-[1400px] mx-auto space-y-8 pb-12">
@@ -366,6 +432,8 @@ export default function ManufacturerPaymentHistoryPage() {
           </div>
         )}
       </div>
+
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }

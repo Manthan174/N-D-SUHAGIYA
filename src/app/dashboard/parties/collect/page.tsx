@@ -5,6 +5,7 @@ import { Plus, Users, Search, ChevronDown, CheckCircle2, Edit2, Download } from 
 import { useState, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { subscribeToParties, subscribeToBills, subscribeToCollections, addCollectionToDB, updateCollectionInDB } from "@/lib/db";
+import SuccessPopupModal, { type SuccessPopupData, type SuccessPopupDetail } from "@/components/SuccessPopupModal";
 
 // Custom Searchable Dropdown Component
 function SearchableSelect({ options, value, onChange, placeholder }: { options: string[], value: string, onChange: (val: string) => void, placeholder: string }) {
@@ -101,6 +102,7 @@ export default function CollectAmountPage() {
   const [formSilverKg, setFormSilverKg] = useState("");
   const [formMode, setFormMode] = useState("Cash");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [successPopup, setSuccessPopup] = useState<SuccessPopupData | null>(null);
 
   const [savedPartiesList, setSavedPartiesList] = useState<string[]>([]);
   const [partiesData, setPartiesData] = useState<any[]>([]);
@@ -227,12 +229,36 @@ export default function CollectAmountPage() {
       remarks: ""
     };
 
+    const wasEditing = Boolean(editingId);
     if (editingId) {
       await updateCollectionInDB(editingId, newRecord);
       setEditingId(null);
     } else {
       await addCollectionToDB(newRecord);
     }
+
+    const details: SuccessPopupDetail[] = [
+      { label: "Party Name", value: newRecord.partyName },
+      { label: "Date", value: newRecord.date },
+    ];
+    if (amountVal > 0) {
+      details.push({ label: "Collected Amount", value: `₹${newRecord.amount}`, highlight: true });
+    }
+    if (silverVal > 0) {
+      details.push({ label: "Collected Fine", value: `${newRecord.silverKg} g`, highlight: true });
+    }
+    if (notPayableVal > 0) {
+      details.push({ label: "Not Payable", value: `₹${newRecord.notPayableAmount}` });
+    }
+    details.push({ label: "Payment Mode", value: newRecord.mode });
+
+    setSuccessPopup({
+      title: wasEditing ? "Collection Updated Successfully!" : "Amount Collected Successfully!",
+      subtitle: wasEditing
+        ? "Party collection record has been updated."
+        : "Payment collection has been recorded.",
+      details,
+    });
 
     // Reset some form fields
     setFormAmount("");
@@ -502,6 +528,7 @@ export default function CollectAmountPage() {
           </table>
         </div>
       </div>
+      <SuccessPopupModal data={successPopup} onClose={() => setSuccessPopup(null)} />
     </div>
   );
 }
